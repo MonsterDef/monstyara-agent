@@ -1,5 +1,7 @@
 import asyncio
 import os
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from telegram import Update
 from telegram.ext import Application, ContextTypes, TypeHandler
 from groq import Groq
@@ -99,6 +101,20 @@ async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await on_edited(update, context)
     elif update.deleted_business_messages:
         await on_deleted(update, context)
+        # Фейковый сайт для Render, чтобы он не перезапускал бота
+class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"MonstyaraAgent is alive!")
+    def log_message(self, *args):
+        pass
+
+def start_web():
+    port = int(os.environ.get("PORT", 10000))
+    HTTPServer(("0.0.0.0", port), Handler).serve_forever()
+
+threading.Thread(target=start_web, daemon=True).start()
 def main():
     # Фикс для Python 3.14 - создаём цикл событий вручную
     try:

@@ -4,7 +4,7 @@ from telegram.ext import Application, ContextTypes, MessageHandler, filters
 from groq import Groq
 
 TOKEN = os.environ.get("BOT_TOKEN")
-GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
+GROQ_KEY = os.environ.get("GROQ_API_KEY")
 
 client = Groq(api_key=GROQ_KEY) if GROQ_KEY else None
 

@@ -1,6 +1,6 @@
 import os
 from telegram import Update
-from telegram.ext import Application, ContextTypes, MessageHandler, filters
+from telegram.ext import Application, ContextTypes, TypeHandler
 from groq import Groq
 
 TOKEN = os.environ.get("BOT_TOKEN")
@@ -79,19 +79,29 @@ async def on_deleted(update: Update, context: ContextTypes.DEFAULT_TYPE):
     d = update.deleted_business_messages
     if not d:
         return
+    # Тут было d.chat_id - а надо d.chat.id, я исправил!
+    chat_id = d.chat.id if d.chat else None
+    if not chat_id:
+        return
     for mid in d.message_ids:
         old = saved.pop(mid, "не успел запомнить")
         await context.bot.send_message(
-            chat_id=d.chat_id,
+            chat_id=chat_id,
             text=f"⚠️ УДАЛИЛ сообщение!\nБыло: {old}",
             business_connection_id=d.business_connection_id
         )
 
+async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.business_message:
+        await on_business_message(update, context)
+    elif update.edited_business_message:
+        await on_edited(update, context)
+    elif update.deleted_business_messages:
+        await on_deleted(update, context)
+
 def main():
     app = Application.builder().token(TOKEN).build()
-    app.add_handler(MessageHandler(filters.UpdateType.BUSINESS_MESSAGE, on_business_message))
-    app.add_handler(MessageHandler(filters.UpdateType.EDITED_BUSINESS_MESSAGE, on_edited))
-    app.add_handler(MessageHandler(filters.UpdateType.DELETED_BUSINESS_MESSAGES, on_deleted))
+    app.add_handler(TypeHandler(Update, router))
     print("MonstyaraAgent запущен!")
     app.run_polling()
 

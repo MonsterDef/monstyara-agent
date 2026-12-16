@@ -1,6 +1,6 @@
 import os
 from telegram import Update
-from telegram.ext import Application, ContextTypes, BusinessMessageHandler, EditedBusinessMessageHandler, DeletedBusinessMessagesHandler
+from telegram.ext import Application, ContextTypes, MessageHandler, filters
 from groq import Groq
 
 TOKEN = os.environ.get("BOT_TOKEN")
@@ -89,9 +89,9 @@ async def on_deleted(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 def main():
     app = Application.builder().token(TOKEN).build()
-    app.add_handler(BusinessMessageHandler(on_business_message))
-    app.add_handler(EditedBusinessMessageHandler(on_edited))
-    app.add_handler(DeletedBusinessMessagesHandler(on_deleted))
+    app.add_handler(MessageHandler(filters.UpdateType.BUSINESS_MESSAGE, on_business_message))
+    app.add_handler(MessageHandler(filters.UpdateType.EDITED_BUSINESS_MESSAGE, on_edited))
+    app.add_handler(MessageHandler(filters.UpdateType.DELETED_BUSINESS_MESSAGES, on_deleted))
     print("MonstyaraAgent запущен!")
     app.run_polling()
 

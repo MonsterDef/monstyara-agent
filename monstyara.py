@@ -99,8 +99,12 @@ async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await on_edited(update, context)
     elif update.deleted_business_messages:
         await on_deleted(update, context)
-
 def main():
+    # Фикс для Python 3.14 - создаём цикл событий вручную
+    try:
+        asyncio.get_event_loop()
+    except RuntimeError:
+        asyncio.set_event_loop(asyncio.new_event_loop())
     app = Application.builder().token(TOKEN).build()
     app.add_handler(TypeHandler(Update, router))
     print("MonstyaraAgent запущен!")

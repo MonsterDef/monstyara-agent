@@ -1,1 +1,99 @@
+import os
+from telegram import Update
+from telegram.ext import Application, ContextTypes, BusinessMessageHandler, EditedBusinessMessageHandler, DeletedBusinessMessagesHandler
+from groq import Groq
 
+TOKEN = os.environ.get("BOT_TOKEN")
+GROQ_API_KEY = os.environ.get("GROQ_API_KEY")
+
+client = Groq(api_key=GROQ_KEY) if GROQ_KEY else None
+
+# Запоминаем все сообщения: {message_id: текст}
+saved = {}
+
+async def ask_groq(question: str):
+    if not client:
+        return "У меня нет ключа Groq, добавь GROQ_API_KEY в Render"
+    try:
+        r = client.chat.completions.create(
+            model="llama-3.3-70b-versatile",
+            messages=[
+                {"role": "system", "content": "Ты дерзкий друг Монстяра, отвечаешь коротко, по-человечески, с юмором."},
+                {"role": "user", "content": question}
+            ]
+        )
+        return r.choices[0].message.content
+    except Exception as e:
+        return f"Ошибка Groq: {e}"
+
+async def on_business_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.business_message
+    if not msg or not msg.text:
+        return
+
+    text = msg.text.strip()
+    chat_id = msg.chat_id
+    conn_id = msg.business_connection_id
+
+    # Запоминаем, чтобы потом показать если удалят
+    saved[msg.message_id] = text
+
+    low = text.lower()
+
+    if low.startswith(".пинг"):
+        await context.bot.send_message(chat_id=chat_id, text="Агент на связи! 🔥", business_connection_id=conn_id)
+        return
+
+    if low.startswith(".gpt"):
+        q = text[4:].strip()
+        if not q:
+            await context.bot.send_message(chat_id=chat_id, text="Напиши так: .gpt что такое квант?", business_connection_id=conn_id)
+            return
+        await context.bot.send_message(chat_id=chat_id, text="Думаю... 🤔", business_connection_id=conn_id)
+        ans = await ask_groq(q)
+        await context.bot.send_message(chat_id=chat_id, text=ans, business_connection_id=conn_id)
+        return
+
+    if low.startswith(".инфо"):
+        await context.bot.send_message(chat_id=chat_id, text=f"Чат ID: {chat_id}\nТвой ID: {msg.from_user.id if msg.from_user else '?'}\nИмя: {msg.from_user.first_name if msg.from_user else '?'}", business_connection_id=conn_id)
+        return
+
+    if low.startswith(".помощь") or low.startswith(".help"):
+        await context.bot.send_message(chat_id=chat_id, text="Команды агента:\n.пинг - проверить что я живой\n.gpt вопрос - спросить GPT (Groq)\n.инфо - инфа о чате\n.помощь - это меню", business_connection_id=conn_id)
+        return
+
+async def on_edited(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.edited_business_message
+    if not msg:
+        return
+    old = saved.get(msg.message_id, "не успел запомнить")
+    new = msg.text or "(без текста)"
+    saved[msg.message_id] = new
+    await context.bot.send_message(
+        chat_id=msg.chat_id,
+        text=f"✏️ ИЗМЕНИЛ сообщение!\nБыло: {old}\nСтало: {new}",
+        business_connection_id=msg.business_connection_id
+    )
+
+async def on_deleted(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    d = update.deleted_business_messages
+    if not d:
+        return
+    for mid in d.message_ids:
+        old = saved.pop(mid, "не успел запомнить")
+        await context.bot.send_message(
+            chat_id=d.chat_id,
+            text=f"⚠️ УДАЛИЛ сообщение!\nБыло: {old}",
+            business_connection_id=d.business_connection_id
+        )
+
+def main():
+    app = Application.builder().token(TOKEN).build()
+    app.add_handler(BusinessMessageHandler(on_business_message))
+    app.add_handler(EditedBusinessMessageHandler(on_edited))
+    app.add_handler(DeletedBusinessMessagesHandler(on_deleted))
+    print("MonstyaraAgent запущен!")
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()

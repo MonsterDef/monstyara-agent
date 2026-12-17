@@ -20,13 +20,27 @@ async def ask_groq(question: str):
         return "У меня нет ключа Groq, добавь GROQ_API_KEY в Render"
     try:
         r = client.chat.completions.create(
-            model="openai/gpt-oss-20b",
+            model="openai/gpt-oss-120b",
             messages=[
-                {"role": "system", "content": "Ты дерзкий друг Монстяра, отвечаешь коротко, по-человечески, с юмором."},
+                {"role": "system", "content": "Ты дерзкий друг Монстяра, отвечаешь коротко, по-человечески, с юмором. Отвечай ОБЯЗАТЕЛЬНО текстом, никогда не оставляй ответ пустым."},
                 {"role": "user", "content": question}
-            ]
+            ],
+            temperature=0.9,
+            max_tokens=300
         )
-        return r.choices[0].message.content
+        ans = r.choices[0].message.content
+        if not ans or not ans.strip():
+            # Если модель вернула пустоту - пробуем ещё раз, попроще
+            r2 = client.chat.completions.create(
+                model="openai/gpt-oss-120b",
+                messages=[{"role": "user", "content": question}],
+                temperature=0.9,
+                max_tokens=300
+            )
+            ans = r2.choices[0].message.content
+        if not ans or not ans.strip():
+            return "Сегодня звёзды молчат, потому что ты и так красавчик. Жди бургера."
+        return ans.strip()
     except Exception as e:
         return f"Ошибка Groq: {e}"
 

@@ -1,7 +1,9 @@
 import asyncio
 import os
+import json
 import random
 import threading
+from datetime import date, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from telegram import Update
 from telegram.ext import Application, ContextTypes, TypeHandler
@@ -9,12 +11,53 @@ from groq import Groq
 
 TOKEN = os.environ.get("BOT_TOKEN")
 GROQ_KEY = os.environ.get("GROQ_API_KEY")
-OWNER_ID = 5861681928  # Твой ID - сюда будут приходить логи об удалениях
+OWNER_ID = 5861681928
 
 client = Groq(api_key=GROQ_KEY) if GROQ_KEY else None
 
-# Запоминаем все сообщения: {message_id: {"text":..., "name":..., "username":...}}
 saved = {}
+STREAK_FILE = "streaks.json"
+
+# --- Стрики ---
+def load_streaks():
+    try:
+        if os.path.exists(STREAK_FILE):
+            with open(STREAK_FILE, "r", encoding="utf-8") as f:
+                return json.load(f)
+    except:
+        pass
+    return {}
+
+def save_streaks(data):
+    try:
+        with open(STREAK_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False)
+    except:
+        pass
+
+streaks = load_streaks()  # {chat_id: {"last_date": "2026-12-17", "count": 5, "name": "..."}}
+
+def update_streak(chat_id, name):
+    today = date.today().isoformat()
+    yesterday = (date.today() - timedelta(days=1)).isoformat()
+    key = str(chat_id)
+    cur = streaks.get(key)
+
+    if not cur:
+        streaks[key] = {"last_date": today, "count": 1, "name": name}
+    elif cur["last_date"] == today:
+        pass  # уже сегодня писали, стрик не растёт дважды
+    elif cur["last_date"] == yesterday:
+        cur["count"] += 1
+        cur["last_date"] = today
+        cur["name"] = name
+    else:
+        # Пропустил день - стрик сгорел
+        cur["count"] = 1
+        cur["last_date"] = today
+        cur["name"] = name
+    save_streaks(streaks)
+    return streaks[key]["count"]
 
 async def ask_groq(question: str):
     if not client:
@@ -52,14 +95,19 @@ async def on_business_message(update: Update, context: ContextTypes.DEFAULT_TYPE
     text = msg.text.strip()
     chat_id = msg.chat_id
     conn_id = msg.business_connection_id
-
-    # Запоминаем текст + кто написал, чтобы потом показать в личке
     user = msg.from_user
+    name = user.first_name if user else "?"
+
+    # Запоминаем текст + кто написал
     saved[msg.message_id] = {
         "text": text,
-        "name": user.first_name if user else "?",
+        "name": name,
         "username": user.username if user and user.username else None
     }
+
+    # Обновляем стрик при любом сообщении (кроме команд, чтобы не накручивать)
+    if not text.startswith("."):
+        update_streak(chat_id, name)
 
     low = text.lower()
 
@@ -95,8 +143,25 @@ async def on_business_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         await context.bot.send_message(chat_id=chat_id, text=f"🔮 Предсказание на день:\n{ans}", business_connection_id=conn_id)
         return
 
+    if low.startswith(".streak"):
+        data = streaks.get(str(chat_id))
+        if not data:
+            await context.bot.send_message(chat_id=chat_id, text="🔥 Стрик пока 0! Напиши что-нибудь не-команду, и начнётся серия!", business_connection_id=conn_id)
+            return
+        count = data["count"]
+        if count >= 30:
+            emoji = "🔥🔥🔥 ЛЕГЕНДА!"
+        elif count >= 7:
+            emoji = "🔥🔥 Огонь!"
+        elif count >= 3:
+            emoji = "🔥 Неплохо!"
+        else:
+            emoji = "✨ Начало!"
+        await context.bot.send_message(chat_id=chat_id, text=f"🔥 Стрик с {name}: {count} дн. подряд!\n{emoji}\nНе пропускай завтра, а то сгорит!", business_connection_id=conn_id)
+        return
+
     if low.startswith(".помощь") or low.startswith(".help"):
-        await context.bot.send_message(chat_id=chat_id, text="Команды агента:\n.пинг - проверить что я живой\n.gpt вопрос - спросить GPT (Groq)\n.инфо - инфа о чате\n.coin - орёл или решка\n.fco - предсказание на день от ИИ\n.помощь - это меню", business_connection_id=conn_id)
+        await context.bot.send_message(chat_id=chat_id, text="Команды агента:\n.пинг - проверить что я живой\n.gpt вопрос - спросить GPT (Groq)\n.инфо - инфа о чате\n.coin - орёл или решка\n.fco - предсказание на день от ИИ\n.streak - серия общения подряд\n.помощь - это меню", business_connection_id=conn_id)
         return
 
 async def on_edited(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -134,22 +199,18 @@ async def on_deleted(update: Update, context: ContextTypes.DEFAULT_TYPE):
             old = data
             name = "?"
             username = None
-
         if username:
             user_line = f"{name} (@{username})"
             link = f"https://t.me/{username}"
         else:
             user_line = f"{name}"
             link = f"tg://user?id={chat_id}"
-
-        # Тихо шлём ТЕБЕ в личку, а не в чат!
         try:
             await context.bot.send_message(
                 chat_id=OWNER_ID,
                 text=f"🗑 Удалено сообщение пользователя {user_line}\n\nТекст сообщения: {old}\n\nПерейти в чат ({link})"
             )
         except Exception as e:
-            # Если личка не работает (ты не нажал START) - пишем в чат, как раньше, чтобы не потерять
             print(f"Не смог отправить в личку: {e}")
             await context.bot.send_message(
                 chat_id=chat_id,
@@ -165,7 +226,6 @@ async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif update.deleted_business_messages:
         await on_deleted(update, context)
 
-# Фейковый сайт для Render, чтобы он не перезапускал бота
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)

@@ -20,7 +20,7 @@ async def ask_groq(question: str):
         return "У меня нет ключа Groq, добавь GROQ_API_KEY в Render"
     try:
         r = client.chat.completions.create(
-            model="llama-3.3-70b-versatile",
+            model="llama-3.1-8b-instant",
             messages=[
                 {"role": "system", "content": "Ты дерзкий друг Монстяра, отвечаешь коротко, по-человечески, с юмором."},
                 {"role": "user", "content": question}

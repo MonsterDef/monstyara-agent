@@ -18,7 +18,6 @@ client = Groq(api_key=GROQ_KEY) if GROQ_KEY else None
 saved = {}
 STREAK_FILE = "streaks.json"
 
-# --- Стрики ---
 def load_streaks():
     try:
         if os.path.exists(STREAK_FILE):
@@ -35,7 +34,7 @@ def save_streaks(data):
     except:
         pass
 
-streaks = load_streaks()  # {chat_id: {"last_date": "2026-12-17", "count": 5, "name": "..."}}
+streaks = load_streaks()
 
 def update_streak(chat_id, name):
     today = date.today().isoformat()
@@ -44,20 +43,37 @@ def update_streak(chat_id, name):
     cur = streaks.get(key)
 
     if not cur:
-        streaks[key] = {"last_date": today, "count": 1, "name": name}
-    elif cur["last_date"] == today:
-        pass  # уже сегодня писали, стрик не растёт дважды
+        streaks[key] = {"last_date": today, "count": 1, "name": name, "frozen": False}
+        save_streaks(streaks)
+        return streaks[key]["count"], True
+
+    if cur.get("frozen"):
+        # Заморожен - не сгорает и не растёт, просто обновляем имя
+        cur["name"] = name
+        save_streaks(streaks)
+        return cur["count"], False
+
+    if cur["last_date"] == today:
+        return cur["count"], False
     elif cur["last_date"] == yesterday:
         cur["count"] += 1
         cur["last_date"] = today
         cur["name"] = name
     else:
-        # Пропустил день - стрик сгорел
         cur["count"] = 1
         cur["last_date"] = today
         cur["name"] = name
     save_streaks(streaks)
-    return streaks[key]["count"]
+    return streaks[key]["count"], False
+
+async def send_business(context, chat_id, conn_id, text):
+    try:
+        await context.bot.send_message(chat_id=chat_id, text=text, business_connection_id=conn_id)
+    except Exception:
+        try:
+            await context.bot.send_message(chat_id=chat_id, text=text)
+        except Exception as e:
+            print(f"Не смог отправить: {e}")
 
 async def ask_groq(question: str):
     if not client:
@@ -98,57 +114,100 @@ async def on_business_message(update: Update, context: ContextTypes.DEFAULT_TYPE
     user = msg.from_user
     name = user.first_name if user else "?"
 
-    # Запоминаем текст + кто написал
     saved[msg.message_id] = {
         "text": text,
         "name": name,
         "username": user.username if user and user.username else None
     }
 
-    # Обновляем стрик при любом сообщении (кроме команд, чтобы не накручивать)
+    # Стрик обновляем только на обычных сообщениях, не на командах
     if not text.startswith("."):
-        update_streak(chat_id, name)
+        count, is_new = update_streak(chat_id, name)
+        if is_new:
+            await send_business(context, chat_id, conn_id,
+                f"🔥 Серия создана!\n\nТеперь отслеживается общение с {name}.\nОтправляйте друг другу хотя бы по 1 сообщению в день, чтобы поддерживать огонёк!\n\n📌 Доступные команды:\n• .streak — статус серии\n• .streak_freeze — заморозить\n• .streak_unfreeze — разморозить\n• .streak_top — топ серий\n\nОтправлено с помощью: @MonstyaraAgent")
 
     low = text.lower()
 
     if low.startswith(".пинг"):
-        await context.bot.send_message(chat_id=chat_id, text="Агент на связи! 🔥", business_connection_id=conn_id)
+        await send_business(context, chat_id, conn_id, "Агент на связи! 🔥")
         return
 
     if low.startswith(".gpt"):
         q = text[4:].strip()
         if not q:
-            await context.bot.send_message(chat_id=chat_id, text="Напиши так: .gpt что такое квант?", business_connection_id=conn_id)
+            await send_business(context, chat_id, conn_id, "Напиши так: .gpt что такое квант?")
             return
-        await context.bot.send_message(chat_id=chat_id, text="Думаю... 🤔", business_connection_id=conn_id)
+        await send_business(context, chat_id, conn_id, "Думаю... 🤔")
         ans = await ask_groq(q)
-        await context.bot.send_message(chat_id=chat_id, text=ans, business_connection_id=conn_id)
+        await send_business(context, chat_id, conn_id, ans)
         return
 
     if low.startswith(".инфо"):
-        await context.bot.send_message(chat_id=chat_id, text=f"Чат ID: {chat_id}\nТвой ID: {msg.from_user.id if msg.from_user else '?'}\nИмя: {msg.from_user.first_name if msg.from_user else '?'}", business_connection_id=conn_id)
+        await send_business(context, chat_id, conn_id, f"Чат ID: {chat_id}\nТвой ID: {msg.from_user.id if msg.from_user else '?'}\nИмя: {msg.from_user.first_name if msg.from_user else '?'}")
         return
 
     if low.startswith(".coin"):
         res = random.choice(["🦅 ОРЁЛ!", "🪙 РЕШКА!"])
-        await context.bot.send_message(chat_id=chat_id, text=res, business_connection_id=conn_id)
+        await send_business(context, chat_id, conn_id, res)
         return
 
     if low.startswith(".fco"):
-        await context.bot.send_message(chat_id=chat_id, text="Гааадаю... 🔮", business_connection_id=conn_id)
+        await send_business(context, chat_id, conn_id, "Гааадаю... 🔮")
         themes = ["про деньги", "про любовь", "про еду", "про учёбу", "про друзей", "про удачу", "про бургер", "про интернет", "про сон", "про школу", "про игры"]
         theme = random.choice(themes)
         prompt = f"Придумай короткое смешное абсурдное предсказание на день {theme}. Одно предложение, максимум 2. Без банальщины, с юмором, дерзко, по-человечески. Не упоминай, что ты ИИ."
         ans = await ask_groq(prompt)
-        await context.bot.send_message(chat_id=chat_id, text=f"🔮 Предсказание на день:\n{ans}", business_connection_id=conn_id)
+        await send_business(context, chat_id, conn_id, f"🔮 Предсказание на день:\n{ans}")
+        return
+
+    if low.startswith(".streak_freeze"):
+        data = streaks.get(str(chat_id))
+        if not data:
+            await send_business(context, chat_id, conn_id, "Серии ещё нет! Напиши обычное сообщение, чтобы создать.")
+            return
+        if data.get("frozen"):
+            await send_business(context, chat_id, conn_id, "❄️ Серия уже заморожена!")
+            return
+        data["frozen"] = True
+        save_streaks(streaks)
+        await send_business(context, chat_id, conn_id, f"❄️ Серия заморожена на {data['count']} дн.! Теперь она не сгорит, пока не разморозишь.\n\nОтправлено с помощью: @MonstyaraAgent")
+        return
+
+    if low.startswith(".streak_unfreeze"):
+        data = streaks.get(str(chat_id))
+        if not data:
+            await send_business(context, chat_id, conn_id, "Серии ещё нет!")
+            return
+        if not data.get("frozen"):
+            await send_business(context, chat_id, conn_id, "Серия и так не заморожена!")
+            return
+        data["frozen"] = False
+        data["last_date"] = date.today().isoformat()
+        save_streaks(streaks)
+        await send_business(context, chat_id, conn_id, f"🔥 Серия разморожена! Снова {data['count']} дн., продолжаем!\n\nОтправлено с помощью: @MonstyaraAgent")
+        return
+
+    if low.startswith(".streak_top"):
+        if not streaks:
+            await send_business(context, chat_id, conn_id, "Пока нет ни одной серии!")
+            return
+        sorted_streaks = sorted(streaks.values(), key=lambda x: x.get("count", 0), reverse=True)[:5]
+        lines = ["🏆 Топ серий:"]
+        for i, s in enumerate(sorted_streaks, 1):
+            frozen_mark = " ❄️" if s.get("frozen") else ""
+            lines.append(f"{i}. {s.get('name', '?')} — {s.get('count', 0)} дн.{frozen_mark}")
+        lines.append("\nОтправлено с помощью: @MonstyaraAgent")
+        await send_business(context, chat_id, conn_id, "\n".join(lines))
         return
 
     if low.startswith(".streak"):
         data = streaks.get(str(chat_id))
         if not data:
-            await context.bot.send_message(chat_id=chat_id, text="🔥 Стрик пока 0! Напиши что-нибудь не-команду, и начнётся серия!", business_connection_id=conn_id)
+            await send_business(context, chat_id, conn_id, "🔥 Стрик пока 0! Напиши что-нибудь не-команду, и начнётся серия!")
             return
         count = data["count"]
+        frozen_text = "\n❄️ Серия ЗАМОРОЖЕНА — не сгорит!" if data.get("frozen") else "\nНе пропускай завтра, а то сгорит!"
         if count >= 30:
             emoji = "🔥🔥🔥 ЛЕГЕНДА!"
         elif count >= 7:
@@ -157,11 +216,11 @@ async def on_business_message(update: Update, context: ContextTypes.DEFAULT_TYPE
             emoji = "🔥 Неплохо!"
         else:
             emoji = "✨ Начало!"
-        await context.bot.send_message(chat_id=chat_id, text=f"🔥 Стрик с {name}: {count} дн. подряд!\n{emoji}\nНе пропускай завтра, а то сгорит!", business_connection_id=conn_id)
+        await send_business(context, chat_id, conn_id, f"🔥 Стрик с {name}: {count} дн. подряд!\n{emoji}{frozen_text}\n\nОтправлено с помощью: @MonstyaraAgent")
         return
 
     if low.startswith(".помощь") or low.startswith(".help"):
-        await context.bot.send_message(chat_id=chat_id, text="Команды агента:\n.пинг - проверить что я живой\n.gpt вопрос - спросить GPT (Groq)\n.инфо - инфа о чате\n.coin - орёл или решка\n.fco - предсказание на день от ИИ\n.streak - серия общения подряд\n.помощь - это меню", business_connection_id=conn_id)
+        await send_business(context, chat_id, conn_id, "Команды агента:\n.пинг - проверить что я живой\n.gpt вопрос - спросить GPT (Groq)\n.инфо - инфа о чате\n.coin - орёл или решка\n.fco - предсказание на день от ИИ\n.streak - статус серии\n.streak_freeze - заморозить серию\n.streak_unfreeze - разморозить серию\n.streak_top - топ серий\n.помощь - это меню")
         return
 
 async def on_edited(update: Update, context: ContextTypes.DEFAULT_TYPE):

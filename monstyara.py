@@ -9,10 +9,11 @@ from groq import Groq
 
 TOKEN = os.environ.get("BOT_TOKEN")
 GROQ_KEY = os.environ.get("GROQ_API_KEY")
+OWNER_ID = 5861681928  # Твой ID - сюда будут приходить логи об удалениях
 
 client = Groq(api_key=GROQ_KEY) if GROQ_KEY else None
 
-# Запоминаем все сообщения: {message_id: текст}
+# Запоминаем все сообщения: {message_id: {"text":..., "name":..., "username":...}}
 saved = {}
 
 async def ask_groq(question: str):
@@ -30,7 +31,6 @@ async def ask_groq(question: str):
         )
         ans = r.choices[0].message.content
         if not ans or not ans.strip():
-            # Если модель вернула пустоту - пробуем ещё раз, попроще
             r2 = client.chat.completions.create(
                 model="openai/gpt-oss-120b",
                 messages=[{"role": "user", "content": question}],
@@ -53,8 +53,13 @@ async def on_business_message(update: Update, context: ContextTypes.DEFAULT_TYPE
     chat_id = msg.chat_id
     conn_id = msg.business_connection_id
 
-    # Запоминаем, чтобы потом показать если удалят
-    saved[msg.message_id] = text
+    # Запоминаем текст + кто написал, чтобы потом показать в личке
+    user = msg.from_user
+    saved[msg.message_id] = {
+        "text": text,
+        "name": user.first_name if user else "?",
+        "username": user.username if user and user.username else None
+    }
 
     low = text.lower()
 
@@ -98,9 +103,14 @@ async def on_edited(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.edited_business_message
     if not msg:
         return
-    old = saved.get(msg.message_id, "не успел запомнить")
+    old_data = saved.get(msg.message_id, {"text": "не успел запомнить", "name": "?", "username": None})
+    old = old_data["text"] if isinstance(old_data, dict) else old_data
     new = msg.text or "(без текста)"
-    saved[msg.message_id] = new
+    if isinstance(old_data, dict):
+        old_data["text"] = new
+        saved[msg.message_id] = old_data
+    else:
+        saved[msg.message_id] = new
     await context.bot.send_message(
         chat_id=msg.chat_id,
         text=f"✏️ ИЗМЕНИЛ сообщение!\nБыло: {old}\nСтало: {new}",
@@ -115,12 +125,37 @@ async def on_deleted(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not chat_id:
         return
     for mid in d.message_ids:
-        old = saved.pop(mid, "не успел запомнить")
-        await context.bot.send_message(
-            chat_id=chat_id,
-            text=f"⚠️ УДАЛИЛ сообщение!\nБыло: {old}",
-            business_connection_id=d.business_connection_id
-        )
+        data = saved.pop(mid, {"text": "не успел запомнить", "name": "?", "username": None})
+        if isinstance(data, dict):
+            old = data.get("text", "не успел запомнить")
+            name = data.get("name", "?")
+            username = data.get("username")
+        else:
+            old = data
+            name = "?"
+            username = None
+
+        if username:
+            user_line = f"{name} (@{username})"
+            link = f"https://t.me/{username}"
+        else:
+            user_line = f"{name}"
+            link = f"tg://user?id={chat_id}"
+
+        # Тихо шлём ТЕБЕ в личку, а не в чат!
+        try:
+            await context.bot.send_message(
+                chat_id=OWNER_ID,
+                text=f"🗑 Удалено сообщение пользователя {user_line}\n\nТекст сообщения: {old}\n\nПерейти в чат ({link})"
+            )
+        except Exception as e:
+            # Если личка не работает (ты не нажал START) - пишем в чат, как раньше, чтобы не потерять
+            print(f"Не смог отправить в личку: {e}")
+            await context.bot.send_message(
+                chat_id=chat_id,
+                text=f"⚠️ УДАЛИЛ сообщение!\nБыло: {old}",
+                business_connection_id=d.business_connection_id
+            )
 
 async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.business_message:
@@ -146,7 +181,6 @@ def start_web():
 threading.Thread(target=start_web, daemon=True).start()
 
 def main():
-    # Фикс для Python 3.14 - создаём цикл событий вручную
     try:
         asyncio.get_event_loop()
     except RuntimeError:

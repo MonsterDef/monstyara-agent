@@ -1,5 +1,6 @@
 import asyncio
 import os
+import random
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from telegram import Update
@@ -61,8 +62,22 @@ async def on_business_message(update: Update, context: ContextTypes.DEFAULT_TYPE
         await context.bot.send_message(chat_id=chat_id, text=f"Чат ID: {chat_id}\nТвой ID: {msg.from_user.id if msg.from_user else '?'}\nИмя: {msg.from_user.first_name if msg.from_user else '?'}", business_connection_id=conn_id)
         return
 
+    if low.startswith(".coin"):
+        res = random.choice(["🦅 ОРЁЛ!", "🪙 РЕШКА!"])
+        await context.bot.send_message(chat_id=chat_id, text=res, business_connection_id=conn_id)
+        return
+
+    if low.startswith(".fco"):
+        await context.bot.send_message(chat_id=chat_id, text="Гааадаю... 🔮", business_connection_id=conn_id)
+        themes = ["про деньги", "про любовь", "про еду", "про учёбу", "про друзей", "про удачу", "про бургер", "про интернет", "про сон", "про школу", "про игры"]
+        theme = random.choice(themes)
+        prompt = f"Придумай короткое смешное абсурдное предсказание на день {theme}. Одно предложение, максимум 2. Без банальщины, с юмором, дерзко, по-человечески. Не упоминай, что ты ИИ."
+        ans = await ask_groq(prompt)
+        await context.bot.send_message(chat_id=chat_id, text=f"🔮 Предсказание на день:\n{ans}", business_connection_id=conn_id)
+        return
+
     if low.startswith(".помощь") or low.startswith(".help"):
-        await context.bot.send_message(chat_id=chat_id, text="Команды агента:\n.пинг - проверить что я живой\n.gpt вопрос - спросить GPT (Groq)\n.инфо - инфа о чате\n.помощь - это меню", business_connection_id=conn_id)
+        await context.bot.send_message(chat_id=chat_id, text="Команды агента:\n.пинг - проверить что я живой\n.gpt вопрос - спросить GPT (Groq)\n.инфо - инфа о чате\n.coin - орёл или решка\n.fco - предсказание на день от ИИ\n.помощь - это меню", business_connection_id=conn_id)
         return
 
 async def on_edited(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -82,7 +97,6 @@ async def on_deleted(update: Update, context: ContextTypes.DEFAULT_TYPE):
     d = update.deleted_business_messages
     if not d:
         return
-    # Тут было d.chat_id - а надо d.chat.id, я исправил!
     chat_id = d.chat.id if d.chat else None
     if not chat_id:
         return
@@ -101,7 +115,8 @@ async def router(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await on_edited(update, context)
     elif update.deleted_business_messages:
         await on_deleted(update, context)
-        # Фейковый сайт для Render, чтобы он не перезапускал бота
+
+# Фейковый сайт для Render, чтобы он не перезапускал бота
 class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -115,6 +130,7 @@ def start_web():
     HTTPServer(("0.0.0.0", port), Handler).serve_forever()
 
 threading.Thread(target=start_web, daemon=True).start()
+
 def main():
     # Фикс для Python 3.14 - создаём цикл событий вручную
     try:
